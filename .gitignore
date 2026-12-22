@@ -1,0 +1,6 @@
+bin/
+obj/
+dist/
+*.user
+Directory.Build.props.user
+.vs/

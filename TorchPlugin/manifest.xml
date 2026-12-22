@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<PluginManifest xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>Rev EngineCore</Name>
+  <Guid>4e8b2a19-7d3c-4f6e-9a51-2c8d6e4f1a09</Guid>
+  <Repository>RevEngineCore</Repository>
+  <Version>v0.7.3</Version>
+  <Author>Revale</Author>
+</PluginManifest>
