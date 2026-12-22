@@ -26,6 +26,6 @@ Provides zero-gameplay-dependency SE1 engine optimizations:
 - Async 1024x512 planetary terrain &amp; weather-front atlas worker
 
 Chat diagnostics: /rc voxelram, /rc voxelcompact.</Description>
-  <Runtimes>NETFramework</Runtimes>
+  <Runtimes>CLR;NETFramework</Runtimes>
   <Platforms>Windows;Linux;Proton</Platforms>
 </PluginData>
