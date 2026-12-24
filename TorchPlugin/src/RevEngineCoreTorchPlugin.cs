@@ -16,7 +16,7 @@ namespace Rev.EngineCore.Torch
     /// </summary>
     public sealed class RevEngineCoreTorchPlugin : TorchPluginBase
     {
-        public const string PluginVersion = "0.7.3";
+        public const string PluginVersion = "0.7.4";
         public const long EnclosureBridgeChannelId = GridEnclosureCodec.ChannelId;
 
         private static readonly Logger Log = LogManager.GetCurrentClassLogger();

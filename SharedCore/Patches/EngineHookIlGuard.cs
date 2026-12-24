@@ -11,6 +11,14 @@ namespace Revale.Core.Layer2
     {
         internal bool StrictIlHashPin { get; private set; }
         internal bool EnableRoute3VoxelCompaction { get; private set; } = true;
+        internal bool EnableRoute3AGc { get; private set; } = true;
+        internal bool EnableRoute3BMmap { get; private set; } = true;
+        internal bool EnablePhysicsPrefetch { get; private set; } = true;
+        internal bool EnableClipmapPatch { get; private set; } = true;
+        internal bool EnableMpInterpolation { get; private set; } = true;
+        internal bool EnableVoxelCompaction { get; private set; } = true;
+        internal int PlanetCacheMaxMB { get; private set; } = 1024;
+        internal int PlanetCacheMaxAgeDays { get; private set; } = 30;
         private readonly Dictionary<string, string> _pins = new Dictionary<string, string>(StringComparer.Ordinal);
 
         internal string GetPin(string hook)
@@ -33,7 +41,15 @@ namespace Revale.Core.Layer2
                     var config = new EngineHookConfig
                     {
                         StrictIlHashPin = ReadFlag(root, nameof(StrictIlHashPin), false),
-                        EnableRoute3VoxelCompaction = ReadFlag(root, nameof(EnableRoute3VoxelCompaction), true)
+                        EnableRoute3VoxelCompaction = ReadFlag(root, nameof(EnableRoute3VoxelCompaction), true),
+                        EnableRoute3AGc = ReadFlag(root, "EnableRoute3AGc", true),
+                        EnableRoute3BMmap = ReadFlag(root, "EnableRoute3BMmap", true),
+                        EnablePhysicsPrefetch = ReadFlag(root, "EnablePhysicsPrefetch", true),
+                        EnableClipmapPatch = ReadFlag(root, "EnableClipmapPatch", true),
+                        EnableMpInterpolation = ReadFlag(root, "EnableMpInterpolation", true),
+                        EnableVoxelCompaction = ReadFlag(root, "EnableVoxelCompaction", true),
+                        PlanetCacheMaxMB = ReadInt(root, "PlanetCacheMaxMB", 1024),
+                        PlanetCacheMaxAgeDays = ReadInt(root, "PlanetCacheMaxAgeDays", 30)
                     };
                     foreach (XmlElement pin in root.SelectNodes("Pin"))
                         config._pins.Add(pin.GetAttribute("Hook"), pin.GetAttribute("Sha256"));
@@ -45,13 +61,31 @@ namespace Revale.Core.Layer2
             catch (Exception ex)
             {
                 warn("Engine hook config unreadable; Route 3B/3C hooks will fail closed: " + ex.Message);
-                return new EngineHookConfig { StrictIlHashPin = true, EnableRoute3VoxelCompaction = false };
+                return new EngineHookConfig 
+                { 
+                    StrictIlHashPin = true, 
+                    EnableRoute3VoxelCompaction = false,
+                    EnableRoute3AGc = true,
+                    EnableRoute3BMmap = true,
+                    EnablePhysicsPrefetch = true,
+                    EnableClipmapPatch = true,
+                    EnableMpInterpolation = true,
+                    EnableVoxelCompaction = true,
+                    PlanetCacheMaxMB = 1024,
+                    PlanetCacheMaxAgeDays = 30 
+                };
             }
         }
 
         private static bool ReadFlag(XmlElement root, string name, bool defaultValue)
         {
             return root.HasAttribute(name) ? bool.Parse(root.GetAttribute(name)) : defaultValue;
+        }
+        private static int ReadInt(XmlElement root, string name, int defaultValue)
+        {
+            if (root.HasAttribute(name) && int.TryParse(root.GetAttribute(name), out int value) && value > 0)
+                return value;
+            return defaultValue;
         }
     }
 

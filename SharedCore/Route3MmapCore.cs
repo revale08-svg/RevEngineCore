@@ -23,6 +23,7 @@ namespace Rev.EngineCore
         public const int HeaderBytes = 128;
         public const int Alignment = 64;
         public const int MaxResolution = 8192;
+        public const int MaxPruningBytes = 128 * 1024 * 1024;
         public const int ChannelMaterial = 1;
         public const int ChannelBiome = 2;
         public const int ChannelOre = 4;
@@ -209,6 +210,11 @@ namespace Rev.EngineCore
             }
 
             byte[] pruningBytes = SerializePruning(pruning);
+            if (pruningBytes.Length > Route3MmapFormat.MaxPruningBytes)
+            {
+                throw new InvalidOperationException("RPHM pruning tree exceeds MaxPruningBytes (" + pruningBytes.Length + " > " + Route3MmapFormat.MaxPruningBytes + ").");
+            }
+
             long pruningOffset = Route3MmapFormat.HeaderBytes;
             long afterPruning = Route3MmapFormat.Align64(pruningOffset + pruningBytes.Length);
             long[] faceOffsets = new long[Route3MmapFormat.FaceCount];
@@ -397,13 +403,12 @@ namespace Rev.EngineCore
                 return false;
             }
 
-            const int MaxPruningBytes = 32 * 1024 * 1024;
             if (requireExactLength && stream.CanSeek && stream.Length != expected)
             {
                 return false;
             }
 
-            if (pruningOffset != Route3MmapFormat.HeaderBytes || pruningLength < 0 || pruningLength > MaxPruningBytes || pruningOffset + pruningLength > expected)
+            if (pruningOffset != Route3MmapFormat.HeaderBytes || pruningLength < 0 || pruningLength > Route3MmapFormat.MaxPruningBytes || pruningOffset + pruningLength > expected)
             {
                 return false;
             }
@@ -866,6 +871,26 @@ namespace Rev.EngineCore
             Volatile.Write(ref s_disabled, 1);
         }
 
+        private static string s_configuredDir;
+        private static long s_maxCacheBytes = 1024L * 1024L * 1024L;
+        private static int s_maxCacheAgeDays = 30;
+        private static string s_sweptDir;
+        private static readonly object s_pruneSync = new object();
+
+        public static long MaxCacheBytes { get { return Volatile.Read(ref s_maxCacheBytes); } }
+        public static int MaxCacheAgeDays { get { return Volatile.Read(ref s_maxCacheAgeDays); } }
+
+        public static void Configure(string directory, int maxMB = 1024, int maxAgeDays = 30)
+        {
+            lock (s_pruneSync)
+            {
+                s_configuredDir = string.IsNullOrEmpty(directory) ? null : directory;
+                Volatile.Write(ref s_maxCacheBytes, (long)Math.Max(64, maxMB) * 1024L * 1024L);
+                Volatile.Write(ref s_maxCacheAgeDays, Math.Max(1, maxAgeDays));
+                s_sweptDir = null;
+            }
+        }
+
         public static string ResolveDirectory()
         {
             string env = Environment.GetEnvironmentVariable(EnvDir);
@@ -874,7 +899,13 @@ namespace Rev.EngineCore
                 return env;
             }
 
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SpaceEngineers", "RevalePlanetCache", "v1");
+            string configured = Volatile.Read(ref s_configuredDir);
+            if (!string.IsNullOrEmpty(configured))
+            {
+                return configured;
+            }
+
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "RevEngineCore", "PlanetCache", "v1");
         }
 
         public static bool TryEnsureDirectory(out string directory)
@@ -889,6 +920,19 @@ namespace Rev.EngineCore
             {
                 directory = ResolveDirectory();
                 Directory.CreateDirectory(directory);
+                bool needSweep = false;
+                lock (s_pruneSync)
+                {
+                    if (!string.Equals(s_sweptDir, directory, StringComparison.OrdinalIgnoreCase))
+                    {
+                        s_sweptDir = directory;
+                        needSweep = true;
+                    }
+                }
+                if (needSweep)
+                {
+                    SweepAndPrune(directory, MaxCacheBytes, MaxCacheAgeDays);
+                }
                 return true;
             }
             catch (Exception)
@@ -897,6 +941,103 @@ namespace Rev.EngineCore
                 directory = null;
                 return false;
             }
+        }
+
+        public static void TouchAccessTime(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                if (File.Exists(path))
+                    File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        public static int SweepAndPrune(string directory, long maxBytes, int maxAgeDays, DateTime? utcNowOverride = null)
+        {
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return 0;
+
+            int removed = 0;
+            lock (s_pruneSync)
+            {
+                DateTime now = utcNowOverride ?? DateTime.UtcNow;
+                TimeSpan maxAge = TimeSpan.FromDays(Math.Max(1, maxAgeDays));
+                try
+                {
+                    // 1. Delete leftover temporary write files
+                    string[] temps = Directory.GetFiles(directory, "*.tmp.*");
+                    for (int i = 0; i < temps.Length; i++)
+                    {
+                        if (TryDeleteReporting(temps[i])) removed++;
+                    }
+                }
+                catch (Exception) { }
+
+                var entries = new System.Collections.Generic.List<FileInfo>();
+                long totalBytes = 0;
+                try
+                {
+                    string[] rphm = Directory.GetFiles(directory, "*.rphm");
+                    string[] rpmm = Directory.GetFiles(directory, "*.rpmm");
+                    for (int pass = 0; pass < 2; pass++)
+                    {
+                        string[] files = pass == 0 ? rphm : rpmm;
+                        for (int i = 0; i < files.Length; i++)
+                        {
+                            try
+                            {
+                                var fi = new FileInfo(files[i]);
+                                if (!fi.Exists) continue;
+                                if (maxAgeDays > 0 && (now - fi.LastWriteTimeUtc) > maxAge)
+                                {
+                                    if (TryDeleteReporting(fi.FullName))
+                                    {
+                                        removed++;
+                                        continue;
+                                    }
+                                }
+                                entries.Add(fi);
+                                totalBytes += fi.Length;
+                            }
+                            catch (Exception) { }
+                        }
+                    }
+
+                    if (maxBytes > 0 && totalBytes > maxBytes)
+                    {
+                        entries.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+                        for (int i = 0; i < entries.Count && totalBytes > maxBytes; i++)
+                        {
+                            long len = entries[i].Length;
+                            if (TryDeleteReporting(entries[i].FullName))
+                            {
+                                totalBytes -= len;
+                                removed++;
+                            }
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return removed;
+        }
+
+        private static bool TryDeleteReporting(string path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    File.Delete(path);
+                    return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
         }
 
         public static string CachePath(string kind, string key)
@@ -956,6 +1097,7 @@ namespace Rev.EngineCore
                         try
                         {
                             File.Replace(tmp, targetPath, null);
+                            SweepAndPrune(parent, MaxCacheBytes, MaxCacheAgeDays);
                             return true;
                         }
                         catch (IOException)
@@ -969,6 +1111,7 @@ namespace Rev.EngineCore
                     try
                     {
                         File.Move(tmp, targetPath);
+                        SweepAndPrune(parent, MaxCacheBytes, MaxCacheAgeDays);
                         return true;
                     }
                     catch (IOException)
@@ -1055,6 +1198,7 @@ namespace Rev.EngineCore
                 return false;
             }
 
+            Route3MmapCache.TouchAccessTime(path);
             Route3MmapViewLease created = new Route3MmapViewLease();
             FileStream backing = null;
             try

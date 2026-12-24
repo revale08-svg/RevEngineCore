@@ -5,6 +5,7 @@ using NLog;
 using Revale.Core.Layer2;
 using Revale.Core.Torch;
 using Torch.Managers.PatchManager;
+using VRage.FileSystem;
 
 namespace Rev.EngineCore.Torch
 {
@@ -72,8 +73,13 @@ namespace Rev.EngineCore.Torch
 
             Action<string> warn = msg => Log.Warn("RevEngineCoreTorch: " + msg);
             Action<string> info = msg => Log.Info("RevEngineCoreTorch: " + msg);
-            var hookConfig = EngineHookConfig.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
-                "RevEngineCoreTorch.EngineHooks.xml"), warn);
+            string cfgPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "RevEngineCoreTorch.EngineHooks.xml");
+            var hookConfig = EngineHookConfig.Load(cfgPath, warn);
+            string userDataRoot = null;
+            try { if (!string.IsNullOrEmpty(MyFileSystem.UserDataPath)) userDataRoot = MyFileSystem.UserDataPath; } catch { }
+            if (string.IsNullOrEmpty(userDataRoot)) userDataRoot = AppDomain.CurrentDomain.BaseDirectory;
+            string cacheRoot = Path.Combine(userDataRoot, "RevEngineCore", "PlanetCache", "v1");
+            Rev.EngineCore.Route3MmapCache.Configure(cacheRoot, hookConfig.PlanetCacheMaxMB, hookConfig.PlanetCacheMaxAgeDays);
 
             int appliedEnclosure = ApplySpecs(ctx, GridEnclosurePatches.GetPatchTargetSpecs(warn));
             AppliedEnclosurePatchCount = appliedEnclosure;

@@ -6,6 +6,7 @@ using Revale.Core.Layer2;
 using Revale.Core.Pulsar;
 using Sandbox.Game.World;
 using Sandbox.ModAPI;
+using VRage.FileSystem;
 using VRage.Game.ModAPI;
 using VRage.Plugins;
 using VRage.Utils;
@@ -21,19 +22,16 @@ namespace Rev.EngineCore.Pulsar
     /// - Route 5: Voxel physics prefetch + clipmap lookahead
     /// - Route 6: Multiplayer cubic Hermite client interpolation + server replication priority
     /// - Route 7A: Shared GridEnclosureService (feeds Rev Weather &amp; Rev Acoustics without redundant flood-fills)
-    /// - Route 7B: Async 1024x512 planetary terrain &amp; weather-front atlas worker
     /// </summary>
     public sealed class RevEngineCorePlugin : IPlugin
     {
         public const string PluginName = "RevEngineCore";
-        public const string PluginVersion = "0.7.3";
+        public const string PluginVersion = "0.7.4";
         public const string HarmonyId = "com.revale.rev.enginecore";
         public const long EnclosureBridgeChannelId = GridEnclosureCodec.ChannelId;
-        public const long AtlasBridgeChannelId = Route7BAtlasCodec.ChannelId;
 
         private readonly object _bridgeLock = new object();
         private Harmony _harmony;
-        private Route7BAtlasWorkerService _route7BAtlas;
         private bool _initialized;
         private bool _sessionEventsSubscribed;
         private bool _enclosureChannelHooked;
@@ -65,11 +63,6 @@ namespace Rev.EngineCore.Pulsar
         public bool IsRoute3Active
         {
             get { return _appliedRoute3SiteCount == Route3PlanetLoaderPatches.ExpectedSiteCount; }
-        }
-
-        public bool IsRoute7BAtlasActive
-        {
-            get { return _route7BAtlas != null; }
         }
 
         public bool IsRoute6Active
@@ -112,6 +105,21 @@ namespace Rev.EngineCore.Pulsar
 
             try
             {
+                string userDataRoot = null;
+                try
+                {
+                    if (!string.IsNullOrEmpty(MyFileSystem.UserDataPath))
+                        userDataRoot = MyFileSystem.UserDataPath;
+                }
+                catch { }
+                if (string.IsNullOrEmpty(userDataRoot))
+                    userDataRoot = AppDomain.CurrentDomain.BaseDirectory;
+                string pluginDir = Path.Combine(userDataRoot, "RevEngineCore");
+                string configPath = Path.Combine(pluginDir, "RevEngineCore.EngineHooks.xml");
+                var hookConfig = EngineHookConfig.Load(configPath, LogWarn);
+                string cacheDir = Path.Combine(pluginDir, "PlanetCache", "v1");
+                Route3MmapCache.Configure(cacheDir, hookConfig.PlanetCacheMaxMB, hookConfig.PlanetCacheMaxAgeDays);
+
                 _harmony = new Harmony(HarmonyId);
 
                 int appliedEnclosure = ApplySpecs(_harmony, GridEnclosurePatches.GetPatchTargetSpecs(LogWarn));
@@ -123,12 +131,20 @@ namespace Rev.EngineCore.Pulsar
                     GridEnclosurePatches.RegisterBusSampler();
                 }
 
-                int appliedRoute5 = ApplySpecs(_harmony, Route5VoxelPrefetchPatches.GetPatchTargetSpecs(LogWarn));
-                _appliedRoute5PatchCount = appliedRoute5;
-                bool route5Active = IsRoute5PhysicsActive;
-                Route5VoxelPrefetchPatches.SetActive(route5Active);
+                int appliedRoute5 = 0;
+                bool route5Active = false;
+                if (hookConfig.EnablePhysicsPrefetch)
+                {
+                    appliedRoute5 = ApplySpecs(_harmony, Route5VoxelPrefetchPatches.GetPatchTargetSpecs(LogWarn));
+                    _appliedRoute5PatchCount = appliedRoute5;
+                    route5Active = IsRoute5PhysicsActive;
+                    Route5VoxelPrefetchPatches.SetActive(route5Active);
+                }
 
-                _route5ClipmapPatched = Route5ClipmapLookaheadPatch.TryInstall(_harmony, LogWarn);
+                if (hookConfig.EnableClipmapPatch)
+                {
+                    _route5ClipmapPatched = Route5ClipmapLookaheadPatch.TryInstall(_harmony, LogWarn);
+                }
 
                 if (!_sessionEventsSubscribed)
                 {
@@ -137,51 +153,56 @@ namespace Rev.EngineCore.Pulsar
                     _sessionEventsSubscribed = true;
                 }
 
-                try
+                if (hookConfig.EnableRoute3AGc)
                 {
-                    _appliedRoute3SiteCount = Route3HarmonyTranspiler.TryInstall(_harmony, LogWarn);
-                }
-                catch (Exception ex)
-                {
-                    _appliedRoute3SiteCount = 0;
-                    Route3PlanetLoaderPatches.ResetPatchState();
-                    LogWarn("Route 3 Harmony install failed (isolated; other routes remain active): " + ex.Message);
-                }
-
-                var hookConfig = EngineHookConfig.Load(Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "SpaceEngineers", "RevEngineCore.EngineHooks.xml"), LogWarn);
-
-                try
-                {
-                    _appliedRoute3MmapPatchCount = ApplySpecs(_harmony, Route3MmapPlanetPatches.GetPatchTargetSpecs(hookConfig, LogInfo, LogWarn));
-                    bool mmapActive = _appliedRoute3MmapPatchCount == Route3MmapPlanetPatches.ExpectedPatchCount;
-                    Route3MmapPlanetPatches.SetActive(mmapActive);
-                    if (mmapActive)
+                    try
                     {
-                        LogInfo("Route 3B mmap planet patches installed (" + _appliedRoute3MmapPatchCount + "/" + Route3MmapPlanetPatches.ExpectedPatchCount + ").");
+                        _appliedRoute3SiteCount = Route3HarmonyTranspiler.TryInstall(_harmony, LogWarn);
                     }
-                    else
+                    catch (Exception ex)
                     {
-                        LogWarn("Route 3B mmap patches incomplete (" + _appliedRoute3MmapPatchCount + "/" + Route3MmapPlanetPatches.ExpectedPatchCount + "); vanilla AllocHGlobal remains.");
+                        _appliedRoute3SiteCount = 0;
+                        Route3PlanetLoaderPatches.ResetPatchState();
+                        LogWarn("Route 3 Harmony install failed (isolated; other routes remain active): " + ex.Message);
                     }
                 }
-                catch (Exception ex)
+
+                if (hookConfig.EnableRoute3BMmap)
                 {
-                    _appliedRoute3MmapPatchCount = 0;
-                    Route3MmapPlanetPatches.Shutdown();
-                    LogWarn("Route 3B mmap Harmony install failed (isolated; other routes remain active): " + ex.Message);
+                    try
+                    {
+                        _appliedRoute3MmapPatchCount = ApplySpecs(_harmony, Route3MmapPlanetPatches.GetPatchTargetSpecs(hookConfig, LogInfo, LogWarn));
+                        bool mmapActive = _appliedRoute3MmapPatchCount == Route3MmapPlanetPatches.ExpectedPatchCount;
+                        Route3MmapPlanetPatches.SetActive(mmapActive);
+                        if (mmapActive)
+                        {
+                            LogInfo("Route 3B mmap planet patches installed (" + _appliedRoute3MmapPatchCount + "/" + Route3MmapPlanetPatches.ExpectedPatchCount + ").");
+                        }
+                        else
+                        {
+                            LogWarn("Route 3B mmap patches incomplete (" + _appliedRoute3MmapPatchCount + "/" + Route3MmapPlanetPatches.ExpectedPatchCount + "); vanilla AllocHGlobal remains.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _appliedRoute3MmapPatchCount = 0;
+                        Route3MmapPlanetPatches.Shutdown();
+                        LogWarn("Route 3B mmap Harmony install failed (isolated; other routes remain active): " + ex.Message);
+                    }
                 }
 
-                try
+                if (hookConfig.EnableVoxelCompaction && hookConfig.EnableRoute3VoxelCompaction)
                 {
-                    Route3VoxelCompactionPatches.SetRegistered(ApplySpecs(_harmony,
-                        Route3VoxelCompactionPatches.GetPatchTargetSpecs(hookConfig, LogInfo, LogWarn)) == 1);
-                }
-                catch (Exception ex)
-                {
-                    Route3VoxelCompactionPatches.SetRegistered(false);
-                    LogWarn("Route 3C compaction install failed (isolated): " + ex.Message);
+                    try
+                    {
+                        Route3VoxelCompactionPatches.SetRegistered(ApplySpecs(_harmony,
+                            Route3VoxelCompactionPatches.GetPatchTargetSpecs(hookConfig, LogInfo, LogWarn)) == 1);
+                    }
+                    catch (Exception ex)
+                    {
+                        Route3VoxelCompactionPatches.SetRegistered(false);
+                        LogWarn("Route 3C compaction install failed (isolated): " + ex.Message);
+                    }
                 }
                 LogInfo(Route3VoxelCompactionPatches.Status);
                 if (MyAPIUtilities.Static != null)
@@ -189,25 +210,18 @@ namespace Rev.EngineCore.Pulsar
                     MyAPIUtilities.Static.MessageEntered += OnVoxelChat;
                 }
 
-                try
+                if (hookConfig.EnableMpInterpolation)
                 {
-                    _route7BAtlas = new Route7BAtlasWorkerService(LogWarn);
-                }
-                catch (Exception ex)
-                {
-                    _route7BAtlas = null;
-                    LogWarn("Route 7B Atlas worker init failed (isolated): " + ex.Message);
-                }
-
-                try
-                {
-                    _appliedRoute6FeatureCount = Route6HarmonyTranspiler.TryInstall(_harmony, LogWarn);
-                }
-                catch (Exception ex)
-                {
-                    _appliedRoute6FeatureCount = 0;
-                    Route6TelemetryBus.ResetPatchState();
-                    LogWarn("Route 6 Harmony install failed (isolated; other routes remain active): " + ex.Message);
+                    try
+                    {
+                        _appliedRoute6FeatureCount = Route6HarmonyTranspiler.TryInstall(_harmony, LogWarn);
+                    }
+                    catch (Exception ex)
+                    {
+                        _appliedRoute6FeatureCount = 0;
+                        Route6TelemetryBus.ResetPatchState();
+                        LogWarn("Route 6 Harmony install failed (isolated; other routes remain active): " + ex.Message);
+                    }
                 }
 
                 LogInfo(
@@ -217,7 +231,6 @@ namespace Rev.EngineCore.Pulsar
                     + "Route5Clipmap=" + _route5ClipmapPatched + ", "
                     + "Route3=" + _appliedRoute3SiteCount + "/" + Route3PlanetLoaderPatches.ExpectedSiteCount + " (active=" + IsRoute3Active + "), "
                     + "Route3Mmap=" + _appliedRoute3MmapPatchCount + "/" + Route3MmapPlanetPatches.ExpectedPatchCount + " (active=" + IsRoute3MmapActive + "), "
-                    + "Route7B=" + (IsRoute7BAtlasActive ? "ready" : "disabled") + " (ch=" + AtlasBridgeChannelId + "), "
                     + "Route6=" + _appliedRoute6FeatureCount + "/3 (srv=" + Route6TelemetryBus.IsServerPatchActive
                     + ", cubic=" + Route6TelemetryBus.IsCubicPatchActive + ", playout=" + Route6TelemetryBus.IsPlayoutPatchActive + ").");
             }
@@ -239,11 +252,6 @@ namespace Rev.EngineCore.Pulsar
                 _appliedRoute3SiteCount = 0;
                 Route6TelemetryBus.ResetPatchState();
                 _appliedRoute6FeatureCount = 0;
-                if (_route7BAtlas != null)
-                {
-                    _route7BAtlas.Dispose();
-                    _route7BAtlas = null;
-                }
 
                 LogWarn(PluginName + " Init failed: " + ex);
             }
@@ -300,22 +308,12 @@ namespace Rev.EngineCore.Pulsar
                         TryHookEnclosureChannel();
                     }
 
-                    if (_route7BAtlas != null)
-                    {
-                        _route7BAtlas.HookChannelOnGameThread();
-                    }
-
                     _hookGate.TryComplete(
                         IsEnclosureActive,
                         IsEnclosureBridgeHooked,
-                        _route7BAtlas != null,
-                        _route7BAtlas != null && _route7BAtlas.IsChannelHooked);
+                        false,
+                        false);
                 }
-            }
-
-            if (_route7BAtlas != null)
-            {
-                _route7BAtlas.UpdateOnGameThread();
             }
         }
 
@@ -365,18 +363,6 @@ namespace Rev.EngineCore.Pulsar
                 _route3LoadPending = false;
 
                 UnhookEnclosureChannel();
-                if (_route7BAtlas != null)
-                {
-                    try
-                    {
-                        _route7BAtlas.Dispose();
-                    }
-                    catch (Exception ex)
-                    {
-                        LogWarn("Route 7B Atlas Dispose error (continuing teardown): " + ex.Message);
-                    }
-                    _route7BAtlas = null;
-                }
             }
             finally
             {
@@ -419,11 +405,6 @@ namespace Rev.EngineCore.Pulsar
             _route3LoadPending = true;
             _hookGate.Reset();
             Route3PlanetLoaderPatches.BeginSessionLoad();
-            if (_route7BAtlas != null)
-            {
-                _route7BAtlas.ResetSessionState();
-                _route7BAtlas.HookChannelOnGameThread();
-            }
 
             if (IsEnclosureActive)
             {
@@ -441,17 +422,6 @@ namespace Rev.EngineCore.Pulsar
             _hookGate.Reset();
 
             UnhookEnclosureChannel();
-            if (_route7BAtlas != null)
-            {
-                try
-                {
-                    _route7BAtlas.ResetSessionState();
-                }
-                catch (Exception ex)
-                {
-                    LogWarn("Route 7B Atlas unload error (continuing unload): " + ex.Message);
-                }
-            }
         }
 
         private bool TryHookEnclosureChannel()

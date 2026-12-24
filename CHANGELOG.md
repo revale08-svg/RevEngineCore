@@ -2,12 +2,12 @@
 
 - **Type:** Standalone combined Pulsar Client Plugin + Torch Server Plugin (`net48`, x64, Harmony 2.4.2 on client / `[PatchShim]` on server)
 - **Target:** Space Engineers 1.211 (Warfare 3)
-- **Current Version:** `v0.7.3`
+- **Current Version:** `v0.7.4`
 - **Slot / Bus Contract:** `Rev.EngineCore.Enclosure.v1` (Route 7A grid-enclosure snapshots via `GridEnclosureWire`); all other routes are self-contained with no external bus dependency.
 
 ---
 
-## Complete Feature Inventory (as of v0.7.3)
+## Complete Feature Inventory (as of v0.7.4)
 
 ### Route 3A — Planet-Loader GC Coalescer
 - Rewrites `IVRageSystem.CollectGC` calls inside `MyPlanetTextureMapProvider.GetMaps`, `GetHeightmap`, and `GetDetailMap` via MSIL transpiler. Suppresses managed GCs during planet load (up to 12 suppressions / 512 MB watermark / 1.5 s cooldown), flushing once after `SessionReady`. Telemetry via `Route3TelemetryBus`; falls through to vanilla on any fault.
@@ -23,7 +23,7 @@
 - Phase 1A: `/rc voxelram [planets | detail <Name>]` read-only octree RAM profiler (macro nodes, micro-nodes, entry/bucket bytes, ideal-prime waste, cached chunks, serialized bytes, compaction counters). No sim polling.
 - Phase 1B: `/rc voxelcompact [status|on|off]` toggles load-time micro-octree compaction for subsequent storage loads; not persisted.
 - Phases 1C/1D (cold-leaf paging) are **HOLD / disabled** by owner lock and are not included in this release.
-- Optional config: `RevaleCorePulsar.EngineHooks.xml` / `RevaleCoreTorch.EngineHooks.xml` for IL hash pinning.
+- Optional config: `<UserDataPath>\RevEngineCore\RevEngineCore.EngineHooks.xml` / `RevEngineCoreTorch.EngineHooks.xml` with per-route switches, cache limits (`PlanetCacheMaxMB`, `PlanetCacheMaxAgeDays`), and optional IL hash pinning.
 
 ### Route 5 — Velocity-Adaptive Voxel Prefetch + Clipmap Lookahead
 - **5A physics (3 patches)** on `MyVoxelPhysicsBody`: swept shape prediction at ≥ 80 m/s (1.0 s horizon, 240 m / 1200 cells max span, 8 m hull padding). Open-sky clearance test skips provably clear prefetch.
@@ -36,10 +36,7 @@
 - Cubic Hermite interpolation on `MyAnimatedSnapshotSync.Update` with pivot-drift, speed, discontinuity, and overshoot guards. Adaptive playout estimator (base 64 ms, range 48–160 ms, `+2.5×jitter`), BitStream-free, normalized for sub-1.0 server sim speed, monotonically non-decreasing against `clientTimestamp`.
 
 ### Route 7A — Unified `GridEnclosureService` (3 patches, ch `49217`, bus key `Rev.EngineCore.Enclosure.v1`)
-- Patches `MyGridGasSystem.OnBackgroundTaskFinished`, `OnGridClosing`, `Clear`; publishes immutable BCL-only `object[4]` snapshots into `GridEnclosureBus` for cross-plugin sharing across `Assembly.Load(byte[])` identity boundaries.
-
-### Route 7B — Off-Thread Atlas Worker (ch `49218`, client only)
-- Produces a `1024×512` RGBA `RevaleAtlasSurvey` texture at 0 ms sim-thread fill. Rasterizes terrain + live weather fronts off-thread; composites sea level from the water plugin; rate-limited movement overlays (150 ms). Double-buffered (states `Free → WorkerWriting → ReadyForUpload → GpuInFlight`).
+- Patches `MyGridGasSystem.OnBackgroundTaskFinished`, `OnGridClosing`, `Clear`; publishes immutable BCL-only `object[4]` snapshots into `GridEnclosureBus` for cross-plugin sharing across `Assembly.Load(byte[])` identity boundaries. Active in singleplayer and host/server sessions only (`MyGridGasSystem` exists only on the server).
 
 ### Safety & Degradation Guards
 - Every Harmony/PatchShim target resolved by exact signature. Misses → `[WARN]` and feature stays inactive (never partially active).
@@ -51,6 +48,21 @@
 ## Version History
 
 All notable changes for the standalone **Rev EngineCore** publish package.
+
+## [0.7.4] — 2026-12-24
+
+### Added
+- Per-route configuration switches in `RevEngineCore.EngineHooks.xml` (`EnableRoute3AGc`, `EnableRoute3BMmap`, `EnablePhysicsPrefetch`, `EnableClipmapPatch`, `EnableMpInterpolation`, `EnableVoxelCompaction`) plus bounded planet cache limits (`PlanetCacheMaxMB=1024`, `PlanetCacheMaxAgeDays=30`).
+- Startup `*.tmp.*` sweep and automatic LRU size/age eviction for `PlanetCache\v1`, with `LastWriteTimeUtc` touch on cache hits and safe skip for in-use mapped files.
+
+### Changed
+- Removed the dormant Route 7B Atlas Worker (`Route7BAtlasWorkerService.cs`, `Route7BAtlasCore.cs`, channel `49218`) from the public `RevEngineCore` release (belongs exclusively to the unreleased Discoverse companion mod).
+- Documented host/singleplayer-only scope for `GridEnclosureService`, exact planet cache location & disk footprint, and cleaned PluginHub manifest (`<Runtimes>CLR</Runtimes>`, `<Platforms>Windows;Proton</Platforms>`, removed redundant `Lib.Harmony` NuGet reference and duplicate root manifest).
+
+### Fixed
+- **Respect `-appdata` (`MyFileSystem.UserDataPath`):** Moved both `RevEngineCore.EngineHooks.xml` and `PlanetCache\v1` out of hardcoded `%AppData%`/`%LocalAppData%` into `<UserDataPath>\RevEngineCore\`.
+- **8192² planet pruning-tree rewrite loop (`Route3MmapCore.cs`):** Raised shared `Route3MmapFormat.MaxPruningBytes` from `32 MB` to `128 MB` and enforced the exact same check in the writer before writing, so 8192² planets (`53.7 MB` pruning trees) cache cleanly on first load.
+- Fixed `CHANGELOG.md` config filename (`RevaleCorePulsar.EngineHooks.xml` → `RevEngineCore.EngineHooks.xml`).
 
 ## [0.7.3] — 2026-12-20
 

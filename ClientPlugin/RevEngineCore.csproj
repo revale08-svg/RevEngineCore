@@ -8,7 +8,7 @@
     <Product>Rev EngineCore</Product>
     <AssemblyTitle>Rev EngineCore</AssemblyTitle>
     <Authors>Revale</Authors>
-    <Description>Standalone Space Engineers 1 Pulsar engine optimization plugin: memory-mapped planet cubemaps, planet loader GC coalescing, voxel storage compaction and prefetch, clipmap lookahead, multiplayer cubic Hermite interpolation, shared GridEnclosureService, and async planetary terrain/weather atlas.</Description>
+    <Description>Standalone Space Engineers 1 Pulsar engine optimization plugin: memory-mapped planet cubemaps, planet loader GC coalescing, voxel storage compaction and prefetch, clipmap lookahead, multiplayer cubic Hermite interpolation, and shared GridEnclosureService.</Description>
 
     <OutputType>Library</OutputType>
     <Platforms>x64</Platforms>
