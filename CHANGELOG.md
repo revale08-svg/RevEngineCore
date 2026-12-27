@@ -49,6 +49,14 @@
 
 All notable changes for the standalone **Rev EngineCore** publish package.
 
+## [0.7.5] - 2026-12-27
+
+### Fixed
+- Medium blocker in `SharedCore/Route3MmapCore.cs`: session-active cache file tracking (`ConcurrentDictionary<string,byte>` OrdinalIgnoreCase, marked on write/open/map in `TryAtomicWriteStream`, `TryOpenRead`); startup sweep limited to `*.tmp.*` + age only (no size eviction via 0L); size eviction + active-size-exceed hint (once-per-session via Volatile flag) moved to new `PruneOnSessionUnload` / `ClearSessionActiveFiles` / `MarkSessionActive` wired into client `OnSessionUnloading`/`OnSessionLoading` and Torch `OnSessionStateChanged`.
+- Low: `EngineHookIlGuard.cs` config now falls back per-attribute/value with warn (supports "off", does not disable unrelated switches on one bad attr).
+- Low: Short exact `<EngineHooks ...="..."/>` example added to README.md; ASCII `-` cleaned in `PluginHub/RevEngineCore.xml`; `package-release.ps1` line 17 fixed to copy from PluginHub/.
+- CHANGELOG entry.
+
 ## [0.7.4] — 2026-12-24
 
 ### Added

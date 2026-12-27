@@ -11,9 +11,9 @@
     <Directory>ClientPlugin/src</Directory>
   </SourceDirectories>
   <Tooltip>Universal Space Engineers 1 engine optimizations: bounded mmap planet cubemap cache, load GC coalescing, voxel compaction &amp; prefetch, clipmap lookahead, MP cubic Hermite sync, and shared host-side grid enclosure bus.</Tooltip>
-  <Description>[FIRST DRAFT / EARLY PUBLIC RELEASE — expect rough edges, occasional bugs, and breaking changes; back up your saves before testing.]
+  <Description>[FIRST DRAFT / EARLY PUBLIC RELEASE - expect rough edges, occasional bugs, and breaking changes; back up your saves before testing.]
 
-Rev EngineCore — Universal engine optimization plugin for Space Engineers 1 (Pulsar client + Torch server).
+Rev EngineCore - Universal engine optimization plugin for Space Engineers 1 (Pulsar client + Torch server).
 
 Provides zero-gameplay-dependency SE1 engine optimizations (each route individually toggleable in RevEngineCore.EngineHooks.xml):
 - Memory-mapped planet cubemaps (cuts planet RAM usage) and planet loader GC coalescing

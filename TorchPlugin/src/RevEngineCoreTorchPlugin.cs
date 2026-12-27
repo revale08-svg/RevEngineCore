@@ -117,6 +117,7 @@ namespace Rev.EngineCore.Torch
                     HookEnclosureBridge();
                     break;
                 case TorchSessionState.Unloading:
+                    Rev.EngineCore.Route3MmapCache.PruneOnSessionUnload(msg => Log.Info("RevEngineCoreTorch: " + msg));
                     UnhookEnclosureBridge();
                     GridEnclosurePatches.ResetSessionState();
                     Route3PlanetLoaderPatches.ResetSessionState();

@@ -414,6 +414,8 @@ namespace Rev.EngineCore.Pulsar
 
         private void OnSessionUnloading()
         {
+            Route3MmapCache.PruneOnSessionUnload(LogWarn);
+
             Route6ServerPriorityPatches.ResetSessionState();
             Route6CubicSyncPatches.ResetSessionState();
             GridEnclosurePatches.ResetSessionState();

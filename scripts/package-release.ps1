@@ -14,7 +14,7 @@ try {
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     Copy-Item "ClientPlugin\bin\client\net48\RevEngineCore.dll" $stage -Force
-    Copy-Item "RevEngineCore.xml" $stage -Force
+    Copy-Item "PluginHub\RevEngineCore.xml" $stage -Force
     Copy-Item "README.md" $stage -Force
     $pZip = Join-Path $dist "RevEngineCore-Pulsar-v$ver.zip"
     if (Test-Path $pZip) { Remove-Item $pZip -Force }

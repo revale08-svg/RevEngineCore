@@ -40,16 +40,16 @@ namespace Revale.Core.Layer2
                         throw new FormatException("Expected <EngineHooks>.");
                     var config = new EngineHookConfig
                     {
-                        StrictIlHashPin = ReadFlag(root, nameof(StrictIlHashPin), false),
-                        EnableRoute3VoxelCompaction = ReadFlag(root, nameof(EnableRoute3VoxelCompaction), true),
-                        EnableRoute3AGc = ReadFlag(root, "EnableRoute3AGc", true),
-                        EnableRoute3BMmap = ReadFlag(root, "EnableRoute3BMmap", true),
-                        EnablePhysicsPrefetch = ReadFlag(root, "EnablePhysicsPrefetch", true),
-                        EnableClipmapPatch = ReadFlag(root, "EnableClipmapPatch", true),
-                        EnableMpInterpolation = ReadFlag(root, "EnableMpInterpolation", true),
-                        EnableVoxelCompaction = ReadFlag(root, "EnableVoxelCompaction", true),
-                        PlanetCacheMaxMB = ReadInt(root, "PlanetCacheMaxMB", 1024),
-                        PlanetCacheMaxAgeDays = ReadInt(root, "PlanetCacheMaxAgeDays", 30)
+                        StrictIlHashPin = ReadFlag(root, nameof(StrictIlHashPin), false, warn),
+                        EnableRoute3VoxelCompaction = ReadFlag(root, nameof(EnableRoute3VoxelCompaction), true, warn),
+                        EnableRoute3AGc = ReadFlag(root, "EnableRoute3AGc", true, warn),
+                        EnableRoute3BMmap = ReadFlag(root, "EnableRoute3BMmap", true, warn),
+                        EnablePhysicsPrefetch = ReadFlag(root, "EnablePhysicsPrefetch", true, warn),
+                        EnableClipmapPatch = ReadFlag(root, "EnableClipmapPatch", true, warn),
+                        EnableMpInterpolation = ReadFlag(root, "EnableMpInterpolation", true, warn),
+                        EnableVoxelCompaction = ReadFlag(root, "EnableVoxelCompaction", true, warn),
+                        PlanetCacheMaxMB = ReadInt(root, "PlanetCacheMaxMB", 1024, warn),
+                        PlanetCacheMaxAgeDays = ReadInt(root, "PlanetCacheMaxAgeDays", 30, warn)
                     };
                     foreach (XmlElement pin in root.SelectNodes("Pin"))
                         config._pins.Add(pin.GetAttribute("Hook"), pin.GetAttribute("Sha256"));
@@ -77,18 +77,37 @@ namespace Revale.Core.Layer2
             }
         }
 
-        private static bool ReadFlag(XmlElement root, string name, bool defaultValue)
+        private static bool ReadFlag(XmlElement root, string name, bool defaultValue, Action<string> warn)
         {
-            return root.HasAttribute(name) ? bool.Parse(root.GetAttribute(name)) : defaultValue;
+            if (!root.HasAttribute(name)) 
+                return defaultValue;
+            string attr = root.GetAttribute(name);
+            if (string.Equals(attr, "true", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(attr, "1", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(attr, "on", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(attr, "yes", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(attr, "enabled", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (string.Equals(attr, "false", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(attr, "0", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(attr, "off", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(attr, "no", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(attr, "disabled", StringComparison.OrdinalIgnoreCase))
+                return false;
+            warn("Invalid boolean value '" + attr + "' for attribute '" + name + "'; using default " + defaultValue + ".");
+            return defaultValue;
         }
-        private static int ReadInt(XmlElement root, string name, int defaultValue)
+        private static int ReadInt(XmlElement root, string name, int defaultValue, Action<string> warn)
         {
-            if (root.HasAttribute(name) && int.TryParse(root.GetAttribute(name), out int value) && value > 0)
+            if (!root.HasAttribute(name))
+                return defaultValue;
+            string attr = root.GetAttribute(name);
+            if (int.TryParse(attr, out int value) && value > 0)
                 return value;
+            warn("Invalid integer value '" + attr + "' for attribute '" + name + "'; using default " + defaultValue + ".");
             return defaultValue;
         }
     }
-
     internal static class EngineHookIlGuard
     {
         internal static MethodInfo Resolve(Type type, string name, Type returnType, Type[] parameterTypes,

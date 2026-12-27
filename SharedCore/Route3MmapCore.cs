@@ -876,6 +876,8 @@ namespace Rev.EngineCore
         private static int s_maxCacheAgeDays = 30;
         private static string s_sweptDir;
         private static readonly object s_pruneSync = new object();
+        private static readonly ConcurrentDictionary<string, byte> s_sessionActiveCacheFiles = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+        private static int s_sessionHintLogged;
 
         public static long MaxCacheBytes { get { return Volatile.Read(ref s_maxCacheBytes); } }
         public static int MaxCacheAgeDays { get { return Volatile.Read(ref s_maxCacheAgeDays); } }
@@ -931,7 +933,7 @@ namespace Rev.EngineCore
                 }
                 if (needSweep)
                 {
-                    SweepAndPrune(directory, MaxCacheBytes, MaxCacheAgeDays);
+                    SweepAndPrune(directory, 0L, MaxCacheAgeDays);
                 }
                 return true;
             }
@@ -956,7 +958,7 @@ namespace Rev.EngineCore
             }
         }
 
-        public static int SweepAndPrune(string directory, long maxBytes, int maxAgeDays, DateTime? utcNowOverride = null)
+        public static int SweepAndPrune(string directory, long maxBytes, int maxAgeDays, ConcurrentDictionary<string, byte> protectedFiles = null, Action<string> sizeHintLogger = null, DateTime? utcNowOverride = null)
         {
             if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
                 return 0;
@@ -979,6 +981,7 @@ namespace Rev.EngineCore
 
                 var entries = new System.Collections.Generic.List<FileInfo>();
                 long totalBytes = 0;
+                long activeBytes = 0;
                 try
                 {
                     string[] rphm = Directory.GetFiles(directory, "*.rphm");
@@ -992,7 +995,9 @@ namespace Rev.EngineCore
                             {
                                 var fi = new FileInfo(files[i]);
                                 if (!fi.Exists) continue;
-                                if (maxAgeDays > 0 && (now - fi.LastWriteTimeUtc) > maxAge)
+                                string fpath = fi.FullName;
+                                bool isProtected = protectedFiles != null && protectedFiles.ContainsKey(fpath);
+                                if (maxAgeDays > 0 && (now - fi.LastWriteTimeUtc) > maxAge && !isProtected)
                                 {
                                     if (TryDeleteReporting(fi.FullName))
                                     {
@@ -1000,22 +1005,38 @@ namespace Rev.EngineCore
                                         continue;
                                     }
                                 }
-                                entries.Add(fi);
-                                totalBytes += fi.Length;
+                                if (isProtected)
+                                {
+                                    activeBytes += fi.Length;
+                                }
+                                else
+                                {
+                                    entries.Add(fi);
+                                    totalBytes += fi.Length;
+                                }
                             }
                             catch (Exception) { }
                         }
                     }
 
-                    if (maxBytes > 0 && totalBytes > maxBytes)
+                    long combinedBytes = totalBytes + activeBytes;
+                    if (protectedFiles != null && sizeHintLogger != null && maxBytes > 0 && activeBytes > maxBytes && Volatile.Read(ref s_sessionHintLogged) == 0)
+                    {
+                        int activeMB = (int)(activeBytes / 1048576L);
+                        int limitMB = (int)(maxBytes / 1048576L);
+                        sizeHintLogger("Current world planet cache files use " + activeMB + " MB (> PlanetCacheMaxMB=" + limitMB + " MB). Raise PlanetCacheMaxMB in RevEngineCore.EngineHooks.xml (or RevEngineCoreTorch.EngineHooks.xml on Torch) to prevent eviction and rewrite of current-world files every game start.");
+                        Volatile.Write(ref s_sessionHintLogged, 1);
+                    }
+
+                    if (maxBytes > 0 && combinedBytes > maxBytes)
                     {
                         entries.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
-                        for (int i = 0; i < entries.Count && totalBytes > maxBytes; i++)
+                        for (int i = 0; i < entries.Count && combinedBytes > maxBytes; i++)
                         {
                             long len = entries[i].Length;
                             if (TryDeleteReporting(entries[i].FullName))
                             {
-                                totalBytes -= len;
+                                combinedBytes -= len;
                                 removed++;
                             }
                         }
@@ -1038,6 +1059,40 @@ namespace Rev.EngineCore
             }
             catch (Exception) { }
             return false;
+        }
+        public static void MarkSessionActive(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !IsEnabled) return;
+            try { path = Path.GetFullPath(path); } catch (Exception) { }
+            s_sessionActiveCacheFiles.TryAdd(path, 0);
+        }
+
+        public static void ClearSessionActiveFiles()
+        {
+            s_sessionActiveCacheFiles.Clear();
+            Volatile.Write(ref s_sessionHintLogged, 0);
+        }
+
+        /// <summary>
+        /// Called on session unload (from both client plugin and Torch plugin) to perform size-based
+        /// cache pruning while protecting the session-active set of cache files written/mapped this session.
+        /// Logs a once-per-session hint if active files alone exceed the configured max.
+        /// </summary>
+        public static void PruneOnSessionUnload(Action<string> sizeHintLogger = null)
+        {
+            if (!IsEnabled)
+            {
+                ClearSessionActiveFiles();
+                return;
+            }
+            string directory = ResolveDirectory();
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+            {
+                ClearSessionActiveFiles();
+                return;
+            }
+            SweepAndPrune(directory, MaxCacheBytes, MaxCacheAgeDays, s_sessionActiveCacheFiles, sizeHintLogger);
+            ClearSessionActiveFiles();
         }
 
         public static string CachePath(string kind, string key)
@@ -1097,7 +1152,7 @@ namespace Rev.EngineCore
                         try
                         {
                             File.Replace(tmp, targetPath, null);
-                            SweepAndPrune(parent, MaxCacheBytes, MaxCacheAgeDays);
+                            MarkSessionActive(targetPath);
                             return true;
                         }
                         catch (IOException)
@@ -1111,7 +1166,7 @@ namespace Rev.EngineCore
                     try
                     {
                         File.Move(tmp, targetPath);
-                        SweepAndPrune(parent, MaxCacheBytes, MaxCacheAgeDays);
+                        MarkSessionActive(targetPath);
                         return true;
                     }
                     catch (IOException)
@@ -1199,6 +1254,7 @@ namespace Rev.EngineCore
             }
 
             Route3MmapCache.TouchAccessTime(path);
+            Route3MmapCache.MarkSessionActive(path);
             Route3MmapViewLease created = new Route3MmapViewLease();
             FileStream backing = null;
             try
