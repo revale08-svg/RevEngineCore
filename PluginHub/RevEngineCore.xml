@@ -26,6 +26,6 @@ Local files under &lt;UserDataPath&gt;\RevEngineCore\ (respecting -appdata):
 - PlanetCache\v1\ (memory-mapped planet cubemap cache, ~130 MB per 2048x2048 planet; automatic LRU eviction capped at 1024 MB / 30 days by default, leftover .tmp.* swept on startup)
 
 Chat diagnostics: /rc voxelram, /rc voxelcompact.</Description>
-  <Runtimes>CLR</Runtimes>
+  <Runtimes>CLR;CoreCLR</Runtimes>
   <Platforms>Windows;Proton</Platforms>
 </PluginData>

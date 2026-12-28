@@ -1,6 +1,6 @@
 # Changelog — Rev EngineCore
 
-- **Type:** Standalone combined Pulsar Client Plugin + Torch Server Plugin (`net48`, x64, Harmony 2.4.2 on client / `[PatchShim]` on server)
+- **Type:** Standalone combined Pulsar Client Plugin + Torch Server Plugin (`net48`, x64, Harmony 2.4.2 / Harmony 3 on Pulsar Legacy `CLR` & Interim `CoreCLR` `.NET 10` / `[PatchShim]` on Torch server)
 - **Target:** Space Engineers 1.211 (Warfare 3)
 - **Current Version:** `v0.7.4`
 - **Slot / Bus Contract:** `Rev.EngineCore.Enclosure.v1` (Route 7A grid-enclosure snapshots via `GridEnclosureWire`); all other routes are self-contained with no external bus dependency.
@@ -26,7 +26,7 @@
 - Optional config: `<UserDataPath>\RevEngineCore\RevEngineCore.EngineHooks.xml` / `RevEngineCoreTorch.EngineHooks.xml` with per-route switches, cache limits (`PlanetCacheMaxMB`, `PlanetCacheMaxAgeDays`), and optional IL hash pinning.
 
 ### Route 5 — Velocity-Adaptive Voxel Prefetch + Clipmap Lookahead
-- **5A physics (3 patches)** on `MyVoxelPhysicsBody`: swept shape prediction at ≥ 80 m/s (1.0 s horizon, 240 m / 1200 cells max span, 8 m hull padding). Open-sky clearance test skips provably clear prefetch.
+- **5A physics (4 patches)** on `MyVoxelPhysicsBody` (`UpdateAfterSimulation10` callers `MyVoxelMap` + `MyVoxelPhysics`, `CreateShape`, `CreateVoxelMap`): swept shape prediction at ≥ 80 m/s (1.0 s horizon, 240 m / 1200 cells max span, 8 m hull padding). Open-sky clearance test skips provably clear prefetch. Uses an 8-deep `[ThreadStatic]` save/restore stack for nested voxel update unwinding.
 - **5A clipmap lookahead** (`Route5ClipmapLookaheadPatch`, client only): `MyVoxelClipmap.Update` prefix + postfix + finalizer. Lead ≥ 25 m/s, 0.35 s lead, max 96 m, teleport guard 250 m.
 
 ### Route 6A — Server Physics Replication Priority
@@ -48,6 +48,14 @@
 ## Version History
 
 All notable changes for the standalone **Rev EngineCore** publish package.
+
+## [Unreleased] — 2026-12-28
+
+### Changed
+- **Pulsar v2.5.0 Interim (`.NET 10` / `CoreCLR`) support (`PluginHub/RevEngineCore.xml`):** Updated `<Runtimes>` from `CLR` to `CLR;CoreCLR` so PluginHub lists Rev EngineCore on both Pulsar Legacy (`.NET Framework 4.8`) and Pulsar Interim (`.NET 10`).
+
+### Fixed
+- **Pulsar v2.5.0 Harmony V3 (`3.0.0-rc.11`) `net48` `modreq(InAttribute)` crash (`SharedCore/Patches/Route5VoxelPrefetchPatches.cs`):** Retargeted `MyVoxelPhysicsBody.UpdateAfterSimulation10` (which calls `get_WorldMatrixInvScaled()` with `modreq(InAttribute)`) to its two zero-`modreq` callers `MyVoxelMap.UpdateAfterSimulation10` and `Sandbox.Game.Entities.MyVoxelPhysics.UpdateAfterSimulation10` (`ExpectedPatchCount = 4`), backed by a zero-alloc 8-deep `[ThreadStatic]` save/restore stack for nested voxel updates (compatible with both Pulsar Harmony and Torch `PatchManager`). Verified Client + Torch Release `0w/0e` and live on Pulsar v2.5.0 Legacy + Interim `.NET 10` (`Route5Physics=4/4`, `0` errors).
 
 ## [0.7.5] - 2026-12-27
 

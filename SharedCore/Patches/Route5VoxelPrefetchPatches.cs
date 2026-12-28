@@ -15,9 +15,10 @@ namespace Revale.Core.Layer2
 {
     public static class Route5VoxelPrefetchPatches
     {
-        public const int ExpectedPatchCount = 3;
+        public const int ExpectedPatchCount = 4;
 
         private const BindingFlags InstanceNonPublic = BindingFlags.Instance | BindingFlags.NonPublic;
+        private const BindingFlags InstancePublic = BindingFlags.Instance | BindingFlags.Public;
         private const BindingFlags StaticPublic = BindingFlags.Static | BindingFlags.Public;
         private const double MeshingMarginMeters = 16.0;
         private static readonly SweptPredictionConfig Config = SweptPredictionConfig.Default;
@@ -26,6 +27,12 @@ namespace Revale.Core.Layer2
 
         [ThreadStatic]
         private static MyVoxelPhysicsBody s_activeUpdateBody;
+
+        [ThreadStatic]
+        private static MyVoxelPhysicsBody[] s_activeBodyStack;
+
+        [ThreadStatic]
+        private static int s_activeBodyDepth;
 
         [ThreadStatic]
         private static long s_blockingBatchStart;
@@ -64,11 +71,26 @@ namespace Revale.Core.Layer2
                 }
             }
 
+            // Patch the zero-modreq callers (MyVoxelMap / MyVoxelPhysics) instead of
+            // MyVoxelPhysicsBody.UpdateAfterSimulation10 so Harmony 3 on .NET Framework 4.8
+            // (Pulsar Legacy) does not hit MissingMethodException on get_WorldMatrixInvScaled()
+            // modreq(InAttribute) during IL re-emission. Both callers delegate directly to Physics.UpdateAfterSimulation10().
             AddTargetSpec(
                 specs,
-                "MyVoxelPhysicsBody.UpdateAfterSimulation10",
-                bodyType.GetMethod("UpdateAfterSimulation10", InstanceNonPublic, null, Type.EmptyTypes, null),
-                patchType.GetMethod(nameof(UpdateAfterSimulation10Prefix), StaticPublic),
+                "MyVoxelMap.UpdateAfterSimulation10",
+                typeof(MyVoxelMap).GetMethod("UpdateAfterSimulation10", InstancePublic, null, Type.EmptyTypes, null),
+                patchType.GetMethod(nameof(UpdateVoxelBaseAfterSimulation10Prefix), StaticPublic),
+                patchType.GetMethod(nameof(UpdateAfterSimulation10Postfix), StaticPublic),
+                logWarn);
+
+            Type voxelPhysicsType = typeof(MyVoxelMap).Assembly.GetType("Sandbox.Game.Entities.MyVoxelPhysics");
+            AddTargetSpec(
+                specs,
+                "MyVoxelPhysics.UpdateAfterSimulation10",
+                voxelPhysicsType != null
+                    ? voxelPhysicsType.GetMethod("UpdateAfterSimulation10", InstancePublic, null, Type.EmptyTypes, null)
+                    : null,
+                patchType.GetMethod(nameof(UpdateVoxelBaseAfterSimulation10Prefix), StaticPublic),
                 patchType.GetMethod(nameof(UpdateAfterSimulation10Postfix), StaticPublic),
                 logWarn);
 
@@ -92,14 +114,57 @@ namespace Revale.Core.Layer2
             return specs;
         }
 
+        public static void UpdateVoxelBaseAfterSimulation10Prefix(MyVoxelBase __instance)
+        {
+            PushActiveUpdateBody(__instance != null ? __instance.Physics as MyVoxelPhysicsBody : null);
+        }
+
         public static void UpdateAfterSimulation10Prefix(MyVoxelPhysicsBody __instance)
         {
-            s_activeUpdateBody = __instance;
+            PushActiveUpdateBody(__instance);
         }
 
         public static void UpdateAfterSimulation10Postfix()
         {
-            s_activeUpdateBody = null;
+            PopActiveUpdateBody();
+        }
+
+        private static void PushActiveUpdateBody(MyVoxelPhysicsBody body)
+        {
+            if (s_activeBodyStack == null)
+            {
+                s_activeBodyStack = new MyVoxelPhysicsBody[8];
+            }
+
+            int depth = s_activeBodyDepth;
+            if (depth < s_activeBodyStack.Length)
+            {
+                s_activeBodyStack[depth] = s_activeUpdateBody;
+            }
+
+            s_activeBodyDepth = depth + 1;
+            s_activeUpdateBody = body;
+        }
+
+        private static void PopActiveUpdateBody()
+        {
+            int depth = s_activeBodyDepth;
+            if (depth <= 0)
+            {
+                s_activeUpdateBody = null;
+                s_activeBodyDepth = 0;
+                return;
+            }
+
+            depth--;
+            s_activeBodyDepth = depth;
+            s_activeUpdateBody = (s_activeBodyStack != null && depth < s_activeBodyStack.Length)
+                ? s_activeBodyStack[depth]
+                : null;
+            if (s_activeBodyStack != null && depth < s_activeBodyStack.Length)
+            {
+                s_activeBodyStack[depth] = null;
+            }
         }
 
         public static void GetPredictionPostfix(MyVoxelPhysicsBody __instance, IMyEntity entity, ref BoundingBoxD box)
